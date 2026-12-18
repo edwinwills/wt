@@ -126,17 +126,24 @@ if [ "$1" = "rm" ]; then
   exit 0
 fi
 
-# Check if feature name is provided
-if [ -z "$1" ]; then
+clone_deps=false
+feature_name=""
+for arg in "$@"; do
+  case "$arg" in
+    -d|--deps) clone_deps=true ;;
+    *) feature_name="$arg" ;;
+  esac
+done
+
+if [ -z "$feature_name" ]; then
   echo "Error: Feature name required"
-  echo "Usage: wt <feature-name>           Create new worktree"
+  echo "Usage: wt <feature-name> [-d]      Create new worktree (-d|--deps: clone node_modules + yarn install)"
   echo "       wt rm <feature-name>        Remove worktree"
   echo "       wt cleanup [days] [-y]      Remove worktrees older than N days (default: 7)"
   echo "       wt cleanup -r|--recent [-y] Remove everything but the last 3 days of worktrees"
   exit 1
 fi
 
-feature_name="$1"
 branch_name="emw/${feature_name}"
 
 # Create worktree directory path (sibling to current repo)
@@ -150,7 +157,7 @@ if git worktree add "$worktree_path" -b "$branch_name"; then
   echo "✓ Worktree created successfully"
   echo "Worktree location: ${worktree_path}"
 
-  if [ -d "${repo_root}/node_modules" ]; then
+  if [ "$clone_deps" = true ] && [ -d "${repo_root}/node_modules" ]; then
     echo "Cloning node_modules (copy-on-write, no extra disk until files change)..."
     clone_node_modules "$repo_root" "$worktree_path"
     if [ -f "${worktree_path}/yarn.lock" ]; then
