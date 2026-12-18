@@ -9,6 +9,14 @@ wt cleanup [days] [-y]        # remove worktrees whose last commit is older than
 wt cleanup -r|--recent [-y]   # remove everything but the last 3 days
 ```
 
+## What `wt <feature-name>` does
+
+Run it from inside any git repo. It:
+
+1. Creates a new branch `emw/<feature-name>` from your current commit.
+2. Checks it out as a worktree in a sibling folder, `../<repo>-<feature-name>`, so your main checkout is untouched.
+3. Opens Claude Code in that folder.
+
 With `-d` / `--deps`, new worktrees get their `node_modules` as APFS copy-on-write clones of the current checkout's (`cp -c`), followed by `yarn install`, so they share disk blocks until files change. macOS only.
 
 ## Install
