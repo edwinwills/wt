@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Git Worktree Creator
-# Creates a new worktree with branch format edwinwills-feature-name
+# Creates a new worktree with branch format <git-username>-<feature-name>
 
 # Check if we're in a git repository
 if ! git rev-parse --git-dir >/dev/null 2>&1; then
@@ -12,6 +12,20 @@ fi
 # Get the repository root
 repo_root=$(git rev-parse --show-toplevel)
 repo_name=$(basename "$repo_root")
+
+git_username() {
+  local name
+  name=$(gh config get -h github.com user 2>/dev/null)
+  [ -z "$name" ] && name=$(git config github.user)
+  [ -z "$name" ] && name=$(git config user.name | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9-')
+  echo "$name"
+}
+
+branch_prefix=$(git_username)
+if [ -z "$branch_prefix" ]; then
+  echo "Error: Could not work out your git username (tried gh, git config github.user and git config user.name)"
+  exit 1
+fi
 
 clone_node_modules() {
   local src="$1" dst="$2"
@@ -104,7 +118,7 @@ if [ "$1" = "rm" ]; then
   fi
 
   feature_name="$2"
-  branch_name="edwinwills-${feature_name}"
+  branch_name="${branch_prefix}-${feature_name}"
   worktree_path="${repo_root}/../${repo_name}-${feature_name}"
 
   echo "Removing worktree: ${worktree_path}"
@@ -144,7 +158,7 @@ if [ -z "$feature_name" ]; then
   exit 1
 fi
 
-branch_name="emw/${feature_name}"
+branch_name="${branch_prefix}-${feature_name}"
 
 # Create worktree directory path (sibling to current repo)
 worktree_path="${repo_root}/../${repo_name}-${feature_name}"
