@@ -1,0 +1,172 @@
+#!/bin/bash
+
+# Git Worktree Creator
+# Creates a new worktree with branch format edwinwills-feature-name
+
+# Check if we're in a git repository
+if ! git rev-parse --git-dir >/dev/null 2>&1; then
+  echo "Error: Not in a git repository"
+  exit 1
+fi
+
+# Get the repository root
+repo_root=$(git rev-parse --show-toplevel)
+repo_name=$(basename "$repo_root")
+
+clone_node_modules() {
+  local src="$1" dst="$2"
+  (cd "$src" && find . -name node_modules -type d -prune -print) | while IFS= read -r rel; do
+    mkdir -p "$dst/$(dirname "$rel")"
+    cp -Rc "$src/$rel" "$dst/$rel"
+  done
+}
+
+# Handle cleanup command
+if [ "$1" = "cleanup" ]; then
+  auto_yes=false
+  days=7
+
+  shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -y|--yes) auto_yes=true ;;
+      -r|--recent) days=3 ;;
+      *) days="$1" ;;
+    esac
+    shift
+  done
+
+  echo "=== Pruning orphaned worktrees ==="
+  pruned=$(git worktree prune -v 2>&1)
+  if [ -n "$pruned" ]; then
+    echo "$pruned"
+  else
+    echo "No orphaned worktrees found"
+  fi
+
+  echo ""
+  echo "=== Finding worktrees older than ${days} days ==="
+
+  # Build list of old worktrees
+  old_worktrees=()
+  while IFS= read -r dir; do
+    if [ "$dir" != "$repo_root" ] && [ -d "$dir" ]; then
+      last_commit=$(git -C "$dir" log -1 --format="%ci" 2>/dev/null | cut -d' ' -f1)
+      if [ -n "$last_commit" ]; then
+        days_ago=$(( ($(date +%s) - $(date -j -f "%Y-%m-%d" "$last_commit" +%s 2>/dev/null || date -d "$last_commit" +%s 2>/dev/null)) / 86400 ))
+        if [ "$days_ago" -gt "$days" ]; then
+          old_worktrees+=("$days_ago|$last_commit|$dir")
+        fi
+      fi
+    fi
+  done < <(git worktree list --porcelain | grep "^worktree " | cut -d' ' -f2-)
+
+  if [ ${#old_worktrees[@]} -eq 0 ]; then
+    echo "No worktrees older than ${days} days"
+    exit 0
+  fi
+
+  # Sort and display
+  printf '%s\n' "${old_worktrees[@]}" | sort -t'|' -k1 -rn | while IFS='|' read -r age date path; do
+    echo "  ${age} days old (${date}): ${path}"
+  done
+
+  echo ""
+  echo "Found ${#old_worktrees[@]} worktree(s) to remove"
+
+  if [ "$auto_yes" = false ]; then
+    read -p "Remove all? (y/N): " -n 1 -r
+    echo
+    [[ ! $REPLY =~ ^[Yy]$ ]] && echo "Cancelled" && exit 0
+  fi
+
+  removed=0
+  for entry in "${old_worktrees[@]}"; do
+    dir=$(echo "$entry" | cut -d'|' -f3)
+    if git worktree remove --force "$dir" 2>/dev/null; then
+      echo "Removed: $dir"
+      ((removed++))
+    else
+      echo "Failed: $dir"
+    fi
+  done
+  echo ""
+  echo "Removed ${removed} worktree(s)"
+  exit 0
+fi
+
+# Handle rm command
+if [ "$1" = "rm" ]; then
+  if [ -z "$2" ]; then
+    echo "Error: Feature name required"
+    echo "Usage: wt rm <feature-name>"
+    exit 1
+  fi
+
+  feature_name="$2"
+  branch_name="edwinwills-${feature_name}"
+  worktree_path="${repo_root}/../${repo_name}-${feature_name}"
+
+  echo "Removing worktree: ${worktree_path}"
+
+  if git worktree remove "$worktree_path"; then
+    echo "✓ Worktree removed successfully"
+
+    # Ask if they want to delete the branch
+    read -p "Delete branch ${branch_name}? (y/N): " -n 1 -r
+    echo
+    if [[ $REPLY =~ ^[Yy]$ ]]; then
+      git branch -d "$branch_name" && echo "✓ Branch deleted"
+    fi
+  else
+    echo "Error: Failed to remove worktree"
+    echo "Tip: Use 'git worktree remove -f' to force remove"
+    exit 1
+  fi
+  exit 0
+fi
+
+# Check if feature name is provided
+if [ -z "$1" ]; then
+  echo "Error: Feature name required"
+  echo "Usage: wt <feature-name>           Create new worktree"
+  echo "       wt rm <feature-name>        Remove worktree"
+  echo "       wt cleanup [days] [-y]      Remove worktrees older than N days (default: 7)"
+  echo "       wt cleanup -r|--recent [-y] Remove everything but the last 3 days of worktrees"
+  exit 1
+fi
+
+feature_name="$1"
+branch_name="emw/${feature_name}"
+
+# Create worktree directory path (sibling to current repo)
+worktree_path="${repo_root}/../${repo_name}-${feature_name}"
+
+# Create the worktree
+echo "Creating worktree at: ${worktree_path}"
+echo "Branch: ${branch_name}"
+
+if git worktree add "$worktree_path" -b "$branch_name"; then
+  echo "✓ Worktree created successfully"
+  echo "Worktree location: ${worktree_path}"
+
+  if [ -d "${repo_root}/node_modules" ]; then
+    echo "Cloning node_modules (copy-on-write, no extra disk until files change)..."
+    clone_node_modules "$repo_root" "$worktree_path"
+    if [ -f "${worktree_path}/yarn.lock" ]; then
+      echo "Reconciling with yarn install..."
+      (cd "$worktree_path" && yarn install) || echo "Warning: yarn install failed"
+    fi
+  fi
+
+  # Open Claude Code in the worktree
+  if command -v claude &>/dev/null; then
+    echo "Opening Claude Code..."
+    (cd "$worktree_path" && claude --dangerously-skip-permissions)
+  else
+    echo "Warning: 'claude' command not found"
+  fi
+else
+  echo "Error: Failed to create worktree"
+  exit 1
+fi
